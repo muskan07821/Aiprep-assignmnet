@@ -1,0 +1,94 @@
+import { useEffect, useRef } from "react";
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+export default function VizCanvas({ answer, playing }) {
+  const ref = useRef(null);
+  const tRef = useRef(0);
+  const rafRef = useRef(null);
+  const lastTick = useRef(null);
+
+  const vis = answer?.visualization;
+  const duration = vis?.duration ?? 0;
+  const fps = vis?.fps ?? 30;
+
+  useEffect(() => {
+    if (!ref.current || !vis) return;
+
+    const ctx = ref.current.getContext("2d");
+
+    function draw(now) {
+      if (!lastTick.current) lastTick.current = now;
+      const delta = now - lastTick.current;
+
+      if (playing) {
+        tRef.current += delta;
+        if (duration > 0 && tRef.current > duration) tRef.current = 0; // loop
+      }
+      lastTick.current = now;
+
+      ctx.clearRect(0, 0, ref.current.width, ref.current.height);
+
+      const t = tRef.current;
+      for (const layer of vis.layers || []) {
+        renderLayer(ctx, layer, t);
+      }
+
+      rafRef.current = requestAnimationFrame(draw);
+    }
+
+    rafRef.current = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(rafRef.current);
+      lastTick.current = null;
+    };
+  }, [vis, playing, duration, fps]);
+
+  useEffect(() => { tRef.current = 0; }, [answer?.id]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={600}
+      height={400}
+      style={{ width: "100%", height: "100%", background: "#fafafa", borderRadius: 8 }}
+    />
+  );
+}
+
+function renderLayer(ctx, layer, t) {
+  const { type, props, animations = [] } = layer;
+  const p = { ...props };
+
+  for (const anim of animations) {
+    if (anim.property === "orbit") {
+      const { centerX, centerY, radius, duration } = anim;
+      const theta = (2 * Math.PI * (t % duration)) / duration;
+      p.x = centerX + radius * Math.cos(theta);
+      p.y = centerY + radius * Math.sin(theta);
+    } else {
+      const { property, from, to, start, end } = anim;
+      const tt = Math.min(Math.max((t - start) / (end - start), 0), 1);
+      p[property] = lerp(from, to, tt);
+    }
+  }
+
+  ctx.save();
+  if (type === "circle") {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fillStyle = p.fill;
+    ctx.fill();
+  } else if (type === "rect") {
+    ctx.fillStyle = p.fill;
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+  } else if (type === "arrow") {
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + p.dx, p.y + p.dy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
